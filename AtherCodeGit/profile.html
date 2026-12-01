@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>الملف الشخصي — AtherCodeGit</title>
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+  <div id="navbar"></div>
+  <div class="container">
+    <div class="grid cols-2">
+      <div class="card">
+        <h3>الملف الشخصي</h3>
+        <form id="profileForm">
+          <label class="field"><span>اسم المستخدم</span><input id="pUsername" disabled></label>
+          <label class="field"><span>البريد الإلكتروني</span><input id="pEmail" disabled></label>
+          <label class="field"><span>الاسم الظاهر</span><input name="display_name"></label>
+          <label class="field"><span>نبذة</span><textarea name="bio"></textarea></label>
+          <div class="form-row">
+            <label class="field"><span>الموقع</span><input name="location"></label>
+            <label class="field"><span>الموقع الإلكتروني</span><input name="website" placeholder="https://…"></label>
+          </div>
+          <button class="btn primary">حفظ</button>
+        </form>
+        <div style="margin-top:18px; border-top:1px solid var(--border); padding-top:14px;">
+          <h3>تغيير كلمة المرور</h3>
+          <form id="pwForm">
+            <label class="field"><span>الحالية</span><input type="password" name="current_password" required></label>
+            <label class="field"><span>الجديدة (10+ محارف)</span><input type="password" name="new_password" required minlength="10"></label>
+            <button class="btn">تحديث</button>
+          </form>
+        </div>
+      </div>
+      <div>
+        <div class="card" style="margin-bottom:16px;">
+          <h3>المصادقة الثنائية (TOTP)</h3>
+          <div id="totpBox"><p class="muted">تفعيلها يطلب رمزاً من تطبيق المصادقة عند كل دخول.</p>
+            <button class="btn" id="totpSetupBtn">إعداد TOTP</button></div>
+        </div>
+        <div class="card" style="margin-bottom:16px;" id="tokens">
+          <h3>توكنات الوصول الشخصية</h3>
+          <p class="muted">تُستخدم لعميل git وAPI — يُخزَّن هشها فقط ولا يمكن استعادته.</p>
+          <div class="list" id="tokenList"></div>
+          <button class="btn primary sm" id="newTokenBtn" style="margin-top:10px;">توكن جديد</button>
+        </div>
+        <div class="card" id="ssh">
+          <h3>مفاتيح SSH</h3>
+          <div class="list" id="sshList"></div>
+          <button class="btn primary sm" id="newSSHBtn" style="margin-top:10px;">إضافة مفتاح</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="footer"></div>
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/pages/profile.js"></script>
+</body>
+</html>

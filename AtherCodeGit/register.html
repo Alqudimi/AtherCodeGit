@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>إنشاء حساب — AtherCodeGit</title>
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+  <div id="navbar"></div>
+  <div class="container">
+    <div class="card auth-card">
+      <h3 style="text-align:center; font-size:1.3rem;">إنشاء حساب جديد</h3>
+      <p class="muted" style="text-align:center; margin-top:-8px;">دقيقة واحدة وتصبح جاهزاً للاستضافة</p>
+      <form id="regForm" style="margin-top:18px;">
+        <label class="field"><span>اسم المستخدم</span>
+          <input name="username" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,38}"
+                 title="حروف إنجليزية وأرقام و _ . - فقط">
+          <div class="hint">حروف إنجليزية وأرقام — هذا معرفك في روابط git</div>
+        </label>
+        <label class="field"><span>الاسم الظاهر</span>
+          <input name="display_name" placeholder="اختياري">
+        </label>
+        <label class="field"><span>البريد الإلكتروني</span>
+          <input type="email" name="email" required>
+        </label>
+        <label class="field"><span>كلمة المرور</span>
+          <input type="password" name="password" required minlength="10">
+          <div class="hint">10 محارف على الأقل، وليست شائعة</div>
+        </label>
+        <button class="btn primary" style="width:100%; padding:11px;" id="submitBtn" type="submit">إنشاء الحساب</button>
+      </form>
+      <p style="text-align:center; margin-top:16px;" class="muted">
+        لديك حساب؟ <a href="login.html">سجّل الدخول</a>
+      </p>
+    </div>
+  </div>
+  <div id="footer"></div>
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/pages/register.js"></script>
+</body>
+</html>

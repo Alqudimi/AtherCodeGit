@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>المستودعات — AtherCodeGit</title>
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+  <div id="navbar"></div>
+  <div class="container">
+    <div class="page-head">
+      <div><h1>المستودعات</h1><p>كل ما تملك أو تشارك فيه، مع بحث فوري</p></div>
+      <button class="btn primary" id="newRepoBtn">مستودع جديد</button>
+    </div>
+    <div style="display:flex; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
+      <input id="filter" placeholder="تصفية بالاسم أو الوصف…" style="flex:1; min-width:220px;">
+      <select id="visFilter" style="max-width:180px;">
+        <option value="">كل الأنواع</option>
+        <option value="public">عام</option>
+        <option value="internal">داخلي</option>
+        <option value="private">خاص</option>
+      </select>
+    </div>
+    <div class="card"><div class="list" id="repoList"></div></div>
+  </div>
+  <div id="footer"></div>
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/pages/repos.js"></script>
+</body>
+</html>

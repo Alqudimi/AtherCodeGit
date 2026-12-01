@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.db
+.env
+.encryption.key
+staticfiles/
+uploads/
+pool_data/
+node_modules/
+.DS_Store
+*.log

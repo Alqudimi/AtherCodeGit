@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AtherCodeGit — منصة استضافة Git فوق قواعد SQL</title>
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <section class="hero container">
+    <h1>استضف مستودعاتك فوق <b>قواعد SQL</b><br>بمحرك Git كامل وتجربة أنيقة</h1>
+    <p class="lead">
+      AtherCodeGit واجهة نواة GitForge: دفع واستنساخ بعميل git الرسمي، طلبات دمج بدمج ثلاثي،
+      مشاكل ومراجعات، ويبهوك موقّع، CI تلقائي — وتجمع تخزين يربط عدة قواعد SQL بأحجام وحدود اختيارية.
+    </p>
+    <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+      <a class="btn primary lg" href="register.html">ابدأ الآن — مجاناً</a>
+      <a class="btn lg" href="explore.html">استكشف المستودعات العامة</a>
+    </div>
+    <div class="hero-stats" id="heroStats">
+      <span><b>—</b>مستودع عام</span>
+      <span><b>—</b>مستخدم مسجل</span>
+      <span><b>100%</b>عمليات حقيقية</span>
+    </div>
+  </section>
+
+  <div class="container">
+    <div class="grid cols-3" style="margin-top:20px;">
+      <div class="card feature-card">
+        <div id="f1"></div>
+        <h3>محرك Git حقيقي فوق SQL</h3>
+        <p>كل كائنات Git (commits، trees، blobs) تُخزَّن في قواعد SQL عبر طبقة تجمّع — لا مجلدات ملفات.</p>
+      </div>
+      <div class="card feature-card">
+        <div id="f2"></div>
+        <h3>تجمع تخزين بحدود ذكية</h3>
+        <p>اربط PostgreSQL وMySQL وSQL Server معاً، بحد اختياري لكل قاعدة، وتوزيع تلقائي عند الامتلاء.</p>
+      </div>
+      <div class="card feature-card">
+        <div id="f3"></div>
+        <h3>تعاون كامل</h3>
+        <p>طلبات دمج بمراجعات ودمج ثلاثي، مشاكل بالتصنيفات، ويبهوك بتوقيع HMAC، وخط CI تلقائي، ومنظمات بأدوار.</p>
+      </div>
+    </div>
+
+    <div class="grid cols-4" style="margin-top:18px;">
+      <a class="card hoverable" style="color:var(--text);" href="dashboard.html"><div id="g1"></div><h3>لوحة تحكم حية</h3><p class="muted">إحصاءات وسجل نشاط لحظي.</p></a>
+      <a class="card hoverable" style="color:var(--text);" href="issues.html"><div id="g2"></div><h3>مشاكل ومراجعات</h3><p class="muted">تتبع العمل بتعليقات وتصنيفات.</p></a>
+      <a class="card hoverable" style="color:var(--text);" href="pulls.html"><div id="g3"></div><h3>دمج ثلاثي فعلي</h3><p class="muted">مقارنة فروع ومراجعات ودمج آمن.</p></a>
+      <a class="card hoverable" style="color:var(--text);" href="storage.html"><div id="g4"></div><h3>إدارة التخزين</h3><p class="muted">مراقبة القواعد والحدود لحظياً.</p></a>
+    </div>
+
+    <div class="card" style="margin-top:26px;">
+      <h3>جرّب بعميل git في 30 ثانية</h3>
+      <pre class="codeblock">git clone http://localhost:8000/git/<span style="color:#2dd4bf">&lt;owner&gt;</span>/<span style="color:#2dd4bf">&lt;repo&gt;</span>.git
+cd &lt;repo&gt; && echo "أهلاً" &gt; hello.txt && git add . && git commit -m "أول دفعة"
+git push origin main</pre>
+      <p class="muted">المصادقة: اسم المستخدم + كلمة المرور أو توكن الوصول الشخصي.</p>
+    </div>
+  </div>
+
+  <div id="footer"></div>
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script>
+    UI.mount(null);
+    document.getElementById("f1").innerHTML = ICON("code", 26);
+    document.getElementById("f2").innerHTML = ICON("db", 26);
+    document.getElementById("f3").innerHTML = ICON("rocket", 26);
+    document.getElementById("g1").innerHTML = ICON("chart", 24);
+    document.getElementById("g2").innerHTML = ICON("issue", 24);
+    document.getElementById("g3").innerHTML = ICON("pull", 24);
+    document.getElementById("g4").innerHTML = ICON("storage", 24);
+
+    /* إحصاءات حقيقية من الخلفية */
+    (async () => {
+      try {
+        const s = await API.get("/search?q=");
+        const st = s.stats || {};
+        document.getElementById("heroStats").innerHTML = `
+          <span><b>${st.public_repos ?? "—"}</b>مستودع عام</span>
+          <span><b>${st.users ?? "—"}</b>مستخدم مسجل</span>
+          <span><b>100%</b>عمليات حقيقية</span>`;
+      } catch { /* الخلفية غير مشغلة — تُترك الشرطات */ }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>تسجيل الدخول — AtherCodeGit</title>
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+  <div id="navbar"></div>
+  <div class="container">
+    <div class="card auth-card">
+      <h3 style="text-align:center; font-size:1.3rem;">تسجيل الدخول</h3>
+      <p class="muted" style="text-align:center; margin-top:-8px;">أدخل بياناتك للوصول إلى مستودعاتك</p>
+      <form id="loginForm" style="margin-top:18px;">
+        <label class="field"><span>اسم المستخدم</span>
+          <input name="username" required autocomplete="username">
+        </label>
+        <label class="field"><span>كلمة المرور</span>
+          <input type="password" name="password" required autocomplete="current-password">
+        </label>
+        <label class="field" id="otpField" style="display:none;"><span>رمز المصادقة الثنائية (TOTP)</span>
+          <input name="otp" inputmode="numeric" placeholder="6 أرقام">
+        </label>
+        <button class="btn primary" style="width:100%; padding:11px;" id="submitBtn" type="submit">دخول</button>
+      </form>
+      <p style="text-align:center; margin-top:16px;" class="muted">
+        ليس لديك حساب؟ <a href="register.html">أنشئ واحداً الآن</a>
+      </p>
+    </div>
+  </div>
+  <div id="footer"></div>
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/pages/login.js"></script>
+</body>
+</html>
