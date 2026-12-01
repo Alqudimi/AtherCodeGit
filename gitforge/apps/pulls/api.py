@@ -83,15 +83,21 @@ class ReviewSerializer(serializers.ModelSerializer):
 
 class ReviewCommentSerializer(serializers.ModelSerializer):
     author = serializers.SerializerMethodField()
+    outdated = serializers.SerializerMethodField()
 
     class Meta:
         model = ReviewComment
         fields = ["id", "author", "file_path", "line", "side", "body",
-                  "in_reply_to", "resolved", "commit_sha", "created_at"]
+                  "in_reply_to", "resolved", "commit_sha", "outdated", "created_at"]
         read_only_fields = ["id", "commit_sha", "created_at"]
 
     def get_author(self, obj) -> str | None:
         return obj.author.username if obj.author else None
+
+    def get_outdated(self, obj) -> bool:
+        """قديمة = التزام التعليق ليس رأس الفرع المصدر الحالي."""
+        head = self.context.get("source_head")
+        return bool(obj.commit_sha and head and obj.commit_sha != head)
 
 
 def _pr_line_anchor_ok(repo, pr, file_path: str, line: int, side: str) -> tuple[bool, str]:
@@ -111,6 +117,23 @@ def _pr_line_anchor_ok(repo, pr, file_path: str, line: int, side: str) -> tuple[
     return True, ""
 
 
+def _source_head(repo, pr) -> str | None:
+    """شيف رأس الفرع المصدر الحالي (None إن سقط)."""
+    try:
+        return browse.resolve_ref(SqlRepo(repo), pr.source_branch)
+    except KeyError:
+        return None
+
+
+def _propagate_outdated(data: list[dict]) -> list[dict]:
+    """الردود ترث حالة «قديمة» من جذرها (البيانات مرتبة زمنياً فالجذر أولاً)."""
+    by_id = {c["id"]: c for c in data}
+    for c in data:
+        if c["in_reply_to"] and c["in_reply_to"] in by_id:
+            c["outdated"] = by_id[c["in_reply_to"]]["outdated"]
+    return data
+
+
 @api_view(["GET", "POST"])
 @permission_classes([AllowAny])
 def pr_comments(request, owner: str, name: str, number: int):
@@ -125,9 +148,12 @@ def pr_comments(request, owner: str, name: str, number: int):
 
     if request.method == "GET":
         rows = pr.review_comments.select_related("author").order_by("created_at")
+        data = _propagate_outdated(ReviewCommentSerializer(
+            rows, many=True, context={"source_head": _source_head(repo, pr)}).data)
         return Response({
-            "comments": ReviewCommentSerializer(rows, many=True).data,
+            "comments": data,
             "count": rows.count(),
+            "outdated_count": sum(1 for c in data if c["outdated"]),
         })
 
     if not request.user.is_authenticated:
@@ -231,7 +257,8 @@ def pr_comment_detail(request, owner: str, name: str, number: int, comment_id: i
                 return Response({"detail": "نص التعليق مطلوب."}, status=400)
             comment.body = new_body
         comment.save()
-        return Response(ReviewCommentSerializer(comment).data)
+        return Response(ReviewCommentSerializer(
+            comment, context={"source_head": _source_head(repo, pr)}).data)
     # DELETE
     if not (is_owner or repo.can_write(request.user)):
         return Response({"detail": "لا تملك الصلاحية."}, status=403)
@@ -477,6 +504,10 @@ def pr_merge(request, owner: str, name: str, number: int):
     pr.merge_method_used = result_merge["method"] if "method" in result_merge \
         else ("fast_forward" if result_merge["fast_forward"] else "merge")
     pr.save()
+    # إبطال كاش القراءات الثقيلة: الفرع الهدف تحرك وكائنات جديدة كُتبت
+    from apps.gitengine import cache as gitcache
+
+    gitcache.bump_repo(repo)
     notif.notify([pr.author_id], actor=request.user, verb="pr_merged",
                  repo=repo, subject_type="pull_request",
                  subject_number=pr.number, title=pr.title,

@@ -33,9 +33,12 @@
                 <a class="title" href="pulls.html?repo=${encodeURIComponent(P.fullName)}&n=${p.number}">#${p.number} · ${UI.esc(p.title)}</a>
                 <div class="sub mono">${UI.esc(p.source_branch)} ← ${UI.esc(p.target_branch)}
                   · ${p.approvals} موافقة · ${UI.esc(p.author || "مجهول")}</div>
+                ${(p.labels || []).length ? `<div class="label-row">${p.labels.map(l =>
+                  `<span class="label-chip static">${UI.esc(l)}</span>`).join("")}</div>` : ""}
               </div>
               ${UI.stateBadge(p.state)}
-            </div>`).join("") || UI.empty("pull", "لا طلبات دمج بعد — افتح أول طلب")}
+            </div>`).join("") || UI.blankslate("pull", "لا طلبات دمج بعد",
+              "ادفع فرعاً من فرع ميزة ثم افتح أول طلب دمج لدمجه في الفرع الرئيسي.")}
         </div></div>`;
       document.getElementById("newPR").addEventListener("click", () =>
         location.href = "pulls.html?repo=" + encodeURIComponent(P.fullName) + "&new=1");
@@ -46,8 +49,12 @@
   async function renderNew() {
     body().innerHTML = UI.skeleton(4);
     try {
-      const branches = await API.get(`/repos/${P.fullName}/branches`);
+      const [branches, labelsRes] = await Promise.all([
+        API.get(`/repos/${P.fullName}/branches`),
+        API.get(`/repos/${P.fullName}/labels`).catch(() => ({ labels: [] })),
+      ]);
       const brs = branches.branches || [];
+      const labels = labelsRes.labels || [];
       const src = params.get("source") || brs.find(b => !b.is_default)?.name || P.ref;
       const tgt = params.get("target") || P.repo.default_branch || "main";
       body().innerHTML = `
@@ -66,6 +73,13 @@
           <form id="prForm" style="margin-top:14px;">
             <label class="field"><span>العنوان</span><input name="title" required placeholder="ماذا يضيف هذا الطلب؟"></label>
             <label class="field"><span>الوصف — يدعم Markdown</span><textarea name="body" rows="5"></textarea></label>
+            ${labels.length ? `
+            <div class="field"><span>التصنيفات (اختياري)</span>
+              <div class="label-picker" id="labelPicker">
+                ${labels.map(l => `<button type="button" class="label-chip"
+                  data-name="${UI.esc(l.name)}" style="--lc:${UI.esc(l.color || "var(--accent)")}">
+                  <i></i>${UI.esc(l.name)}</button>`).join("")}
+              </div></div>` : ""}
             <div class="actions" style="justify-content:flex-start;">
               <button class="btn primary">${ICON("pull", 14)} فتح الطلب</button>
               <a class="btn ghost" href="${P.link("pulls")}">إلغاء</a>
@@ -94,14 +108,21 @@
       };
       document.getElementById("cmpBtn").addEventListener("click", doCompare);
       doCompare();
+      /* مُنتقي التصنيفات: تبديل الاختيار بالنقر */
+      const picker = document.getElementById("labelPicker");
+      if (picker) picker.querySelectorAll(".label-chip").forEach(ch =>
+        ch.addEventListener("click", () => ch.classList.toggle("sel")));
       body().querySelector("#prForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const f = e.target;
         const s = document.getElementById("srcSel").value, t = document.getElementById("tgtSel").value;
         if (s === t) { UI.err("المصدر والهدف متطابقان"); return; }
+        const chosen = picker ? [...picker.querySelectorAll(".label-chip.sel")]
+          .map(b => b.dataset.name) : [];
         try {
           const pr = await API.post(`/repos/${P.fullName}/pulls`, {
             source_branch: s, target_branch: t, title: f.title.value.trim(), body: f.body.value,
+            ...(chosen.length ? { labels: chosen } : {}),
           });
           UI.ok(`فُتح الطلب #${pr.pull_request?.number ?? pr.number}`);
           location.href = `pulls.html?repo=${encodeURIComponent(P.fullName)}&n=${pr.pull_request?.number ?? pr.number}`;

@@ -151,12 +151,15 @@
           ${ICON("file", 15)} <b class="mono">${UI.esc(path.split("/").pop())}</b>
           <span class="muted">${UI.bytes(f.size)} · ${UI.esc(f.mode || "100644")} · <span class="mono">${UI.esc((f.sha || "").slice(0, 10))}</span></span>
           <span style="margin-inline-start:auto; display:flex; gap:6px;">
+            ${f.encoding === "utf-8" && !isImage ? `<button class="btn ghost sm" id="blameBtn">${ICON("history", 13)} Blame</button>` : ""}
             ${UI.copyBtn(f.encoding === "utf-8" ? f.content : rawUrl, "تم نسخ محتوى الملف")}
             <a class="icon-btn" href="${rawUrl}" target="_blank" title="فتح الخام">${ICON("external", 14)}</a>
           </span>
         </div>
         ${viewer}
         <div style="margin-top:16px;"><a class="btn ghost sm" href="${url(path.split("/").slice(0, -1).join("/"), P.ref, false)}">${ICON("arrow", 13)} رجوع للمجلد</a></div>`;
+      const blameBtn = body().querySelector("#blameBtn");
+      if (blameBtn) blameBtn.addEventListener("click", () => renderBlame(path, f));
       /* تمييز سطر قادم من نتائج البحث: ?line=N */
       const lineNo = parseInt(P.params.get("line") || "", 10);
       if (lineNo > 0) {
@@ -166,6 +169,47 @@
           setTimeout(() => target.scrollIntoView({ block: "center" }), 120);
         }
       }
+    } catch (e) {
+      body().innerHTML = UI.empty("warn", e.message);
+    }
+  }
+
+  /* ================= عرض Blame (من هو آخر من غيّر كل سطر) ================= */
+  async function renderBlame(path, fileData) {
+    body().innerHTML = UI.skeleton(4);
+    try {
+      const [b] = await Promise.all([
+        API.get(`/repos/${P.fullName}/blame?ref=${encodeURIComponent(P.ref)}&path=${encodeURIComponent(path)}`),
+      ]);
+      const cMap = new Map(b.commits.map(c => [c.sha, c]));
+      const textLines = String(fileData.content || "").split("\n");
+      const rows = b.lines.map((L, i) => {
+        const c = cMap.get(L.c) || { sha: L.c, author: "مجهول", message: "", date: null };
+        const newGroup = i === 0 || b.lines[i - 1].c !== L.c;
+        const meta = newGroup ? `
+          <div class="blame-meta">
+            <a class="mono blame-sha" href="commits.html?repo=${encodeURIComponent(P.fullName)}&sha=${UI.esc(c.sha)}" title="فتح التزام">${UI.esc(c.sha.slice(0, 8))}</a>
+            <b>${UI.esc(c.author)}</b>
+            ${c.date ? `<span class="muted">${UI.ago(c.date)}</span>` : ""}
+            <span class="blame-msg" title="${UI.esc(c.message)}">${UI.esc(c.message)}</span>
+          </div>` : `<div class="blame-meta cont"><span class="muted">⋯</span></div>`;
+        return `
+          <div class="blame-row" data-line="${L.no}">
+            <div class="blame-metacell">${meta}</div>
+            <div class="blame-line"><span class="ln">${L.no}</span><code>${UI.hl(textLines[i] ?? "", langOf(path)) || " "}</code></div>
+          </div>`;
+      }).join("");
+      body().innerHTML = `
+        <div class="row-item" style="margin-bottom:12px;">
+          <h2 style="margin:0; font-size:1.05rem;">${ICON("history", 16)} Blame — ${UI.esc(path)}</h2>
+          <span class="muted">الفرع: <code class="inline mono">${UI.esc(P.ref)}</code> · ${UI.n(b.lines.length, "سطر واحد", "سطران", "سطر")}</span>
+          <span style="margin-inline-start:auto; display:flex; gap:6px;">
+            <button class="btn ghost sm" id="backToFile">${ICON("file", 13)} عرض الملف</button>
+          </span>
+        </div>
+        ${b.truncated ? `<div class="banner warn">${ICON("warn", 16)} تم تحليل أول ${UI.n(b.commits.length, "التزام", "التزامين", "التزامات")} فقط — أسطر أقدم قد تُنسب لرأس السلسلة.</div>` : ""}
+        <div class="card" style="padding:0; overflow:hidden;"><div class="blame-view">${rows}</div></div>`;
+      body().querySelector("#backToFile").addEventListener("click", () => renderFile(path));
     } catch (e) {
       body().innerHTML = UI.empty("warn", e.message);
     }

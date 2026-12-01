@@ -133,6 +133,19 @@ DATABASES = {
     )
 }
 
+# ---------------------------------------------------------------------------
+# ذاكرة القراءات الثقيلة (شجرات/التزامات/إحصاءات/blame) — LocMem افتراضياً.
+# للنشر متعدد العمليات: اضبط CACHES على Redis/Memcached بنفس المفاتيح.
+# ---------------------------------------------------------------------------
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "gitforge-cache",
+        "TIMEOUT": env_int("GITFORGE_CACHE_TTL", 600),
+        "OPTIONS": {"MAX_ENTRIES": env_int("GITFORGE_CACHE_MAX_ENTRIES", 20000)},
+    }
+}
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_USER_MODEL = "accounts.User"

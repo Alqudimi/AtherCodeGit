@@ -826,9 +826,166 @@ def main() -> int:
             with eng.connect() as conn:
                 after = conn.execute(_sa.text("SELECT COUNT(*) FROM git_objects")).scalar()
             check("حذف المستودع أفرغ كائناته من PostgreSQL", after == 0, f"after={after}")
+            # تنظيف: أفصل القاعدة من التجمع كي لا تلمسها دفعات لاحقة (خادم ميت)
+            requests.delete(f"{API}/storage/backends/{pg_backend_id}/delete",
+                            headers=admin_auth)
             pg_handle.cleanup()
         except Exception as pg_exc:  # البيئة لا تدعم pgserver — لا نُسقط المجموعة
             check("قاعدة PostgreSQL حقيقية (متطلب بيئة)", False, f"pgserver: {pg_exc}")
+
+        print("== 21) Blame حقيقي: إسناد أسطر الملف إلى آخر من غيّرها ==")
+        r = requests.post(f"{API}/repos", headers=auth, json={
+            "name": "blame-demo", "visibility": "public",
+            "description": "مستودع اختبار blame"})
+        check("إنشاء مستودع blame-demo", r.status_code == 201, r.text[:200])
+        bsrc = work_root / "blame-src"
+        bsrc.mkdir()
+        git("init", "-b", "main", cwd=str(bsrc))
+        git("remote", "add", "origin",
+            f"http://sara:{push_token}@127.0.0.1:8771/git/sara/blame-demo.git",
+            cwd=str(bsrc))
+        (bsrc / "demo.txt").write_text("السطر الأول\nالسطر الثاني\nالسطر الثالث\n")
+        git("add", ".", cwd=str(bsrc))
+        git("commit", "-m", "التزام البداية A", cwd=str(bsrc))
+        code, out = git("push", f"http://sara:{push_token}@127.0.0.1:8771/git/sara/blame-demo.git",
+                        "main", cwd=str(bsrc))
+        check("دفع الالتزام A", code == 0, out[-200:])
+        r = requests.get(f"{API}/repos/sara/blame-demo/blame?ref=main&path=demo.txt", headers=auth)
+        check("blame يعمل بعد الالتزام A",
+              r.status_code == 200 and len(r.json()["lines"]) == 3, r.text[:250])
+        sha_a = r.json()["commit"]
+        first_commit_sha = r.json()["lines"][0]["c"]
+        check("أسطر A كلها منسوبة للتزام واحد",
+              len({L["c"] for L in r.json()["lines"]}) == 1, str(r.json()["lines"]))
+        # التزام B: تعديل السطر الثاني فقط
+        (bsrc / "demo.txt").write_text("السطر الأول\nالسطر الثاني المعدل\nالسطر الثالث\n")
+        git("add", ".", cwd=str(bsrc))
+        git("commit", "-m", "تعديل السطر الثاني B", cwd=str(bsrc))
+        code, out = git("push", "origin", "main", cwd=str(bsrc))
+        check("دفع الالتزام B", code == 0, out[-200:])
+        r = requests.get(f"{API}/repos/sara/blame-demo/blame?ref=main&path=demo.txt", headers=auth)
+        lines = r.json()["lines"]
+        commits = {c["sha"]: c for c in r.json()["commits"]}
+        check("السطر المعدل منسوب للالتزام B والبقية لـ A",
+              lines[1]["c"] != first_commit_sha
+              and lines[0]["c"] == first_commit_sha
+              and lines[2]["c"] == first_commit_sha,
+              str(lines))
+        check("معلومات التزام B في blame صحيحة",
+              "B" in commits[lines[1]["c"]]["message"]
+              and commits[lines[1]["c"]]["author"] == "sara",
+              str(commits.get(lines[1]["c"])))
+        # حدود: مسار غير موجود + ملف ثنائي + مستودع خاص لغريب
+        r = requests.get(f"{API}/repos/sara/blame-demo/blame?ref=main&path=no-such.txt", headers=auth)
+        check("رفض مسار غير موجود في blame", r.status_code == 404, str(r.status_code))
+        (bsrc / "blob.bin").write_bytes(b"\x00\x01\x02binary\x00data")
+        git("add", ".", cwd=str(bsrc))
+        git("commit", "-m", "ملف ثنائي", cwd=str(bsrc))
+        git("push", "origin", "main", cwd=str(bsrc))
+        r = requests.get(f"{API}/repos/sara/blame-demo/blame?ref=main&path=blob.bin", headers=auth)
+        check("رفض blame لملف ثنائي", r.status_code == 400, r.text[:150])
+        r = requests.get(f"{API}/repos/sara/private-stuff/blame?ref=main&path=secret.txt",
+                         headers=evil_auth)
+        check("رفض blame لمستودع خاص للغريب", r.status_code in (403, 404), str(r.status_code))
+        # blame مُخزّن مؤقتاً: استدعاء ثانٍ يعيد نفس النتيجة
+        r2 = requests.get(f"{API}/repos/sara/blame-demo/blame?ref=main&path=demo.txt", headers=auth)
+        check("blame عبر الكاش يعيد نفس الإسناد",
+              r2.status_code == 200 and r2.json()["lines"] == lines, "mismatch")
+
+        print("== 22) ذاكرة القراءات الثقيلة: صحّة بعد الدفع (إبطال آلي) ==")
+        r = requests.get(f"{API}/repos/sara/blame-demo/contributors", headers=auth)
+        commits_before = r.json()["total_commits"]
+        check("إحصاءات المساهمين تعمل", r.status_code == 200 and commits_before >= 3,
+              r.text[:200])
+        r = requests.get(f"{API}/repos/sara/blame-demo/commits?per_page=50", headers=auth)
+        count_before = r.json()["count"]
+        # دفع جديد: يجب أن يُبطِل الكاش آلياً عبر إشارة git_push
+        (bsrc / "extra.txt").write_text("ملف إضافي بعد الكاش\n")
+        (bsrc / "README.md").write_text("# blame-demo\n\nمستودع تجربة الإبطال الآلي للكاش.\n")
+        git("add", ".", cwd=str(bsrc))
+        git("commit", "-m", "التزام إبطال الكاش", cwd=str(bsrc))
+        git("push", "origin", "main", cwd=str(bsrc))
+        r = requests.get(f"{API}/repos/sara/blame-demo/commits?per_page=50", headers=auth)
+        check("الالتزامات الجديدة تظهر بعد الدفع (لا بيانات باهتة)",
+              r.json()["count"] == count_before + 1
+              and "إبطال الكاش" in r.json()["commits"][0]["message"],
+              f"before={count_before} after={r.json()['count']}")
+        r = requests.get(f"{API}/repos/sara/blame-demo/contributors", headers=auth)
+        check("إحصاءات المساهمين تتحدث بعد الدفع (إبطال الكاش الثقيل)",
+              r.json()["total_commits"] == commits_before + 1,
+              f"before={commits_before} after={r.json()['total_commits']}")
+        r = requests.get(f"{API}/repos/sara/blame-demo/tree?ref=main", headers=auth)
+        names = [i["name"] for i in r.json()["items"]]
+        check("الشجرة تعكس الدفع الجديد (كاش الشجرات مُبطَل)",
+              "extra.txt" in names, str(names))
+        r = requests.get(f"{API}/repos/sara/blame-demo/languages", headers=auth)
+        check("إحصاء اللغات يعمل بعد التغييرات", r.status_code == 200
+              and "Markdown" in r.json()["languages"], r.text[:200])
+
+        print("== 23) تعليقات قديمة (outdated) + مزامنة رأس PR + تصنيفات الطلب ==")
+        # فرع ميزة يعدل السطر الثاني ثم PR
+        git("checkout", "-b", "feature/outdated", cwd=str(bsrc))
+        (bsrc / "demo.txt").write_text("السطر الأول\nنسخة الفرع للسطر الثاني\nالسطر الثالث\n")
+        git("add", ".", cwd=str(bsrc))
+        git("commit", "-m", "تغيير الفرع C", cwd=str(bsrc))
+        git("push", "origin", "feature/outdated", cwd=str(bsrc))
+        r = requests.post(f"{API}/repos/sara/blame-demo/labels", headers=auth,
+                          json={"name": "review", "color": "0e8a16"})
+        check("إنشاء تصنيف للطلب", r.status_code in (200, 201), r.text[:150])
+        r = requests.post(f"{API}/repos/sara/blame-demo/pulls", headers=auth, json={
+            "title": "طلب التعليقات القديمة", "source_branch": "feature/outdated",
+            "target_branch": "main", "body": "اختبار outdated", "labels": ["review"]})
+        check("فتح طلب بتصنيف من الواجهة البرمجية",
+              r.status_code == 201 and r.json()["labels"] == ["review"], r.text[:250])
+        od_pr = r.json()["number"]
+        od_head_c = r.json()["head_sha"]
+        check("رأس PR مسجل عند الإنشاء", len(od_head_c) == 40, od_head_c)
+        # تعليق سطري على السطر 2 (الطرف الجديد)
+        r = requests.post(f"{API}/repos/sara/blame-demo/pulls/{od_pr}/comments",
+                          headers=auth,
+                          json={"file_path": "demo.txt", "line": 2, "side": "new",
+                                "body": "تعليق على نسخة الفرع"})
+        check("تعليق سطري على PR", r.status_code == 201, r.text[:250])
+        od_comment = r.json()["id"]
+        check("التعليق غير قديم الآن (مطابق للرأس)",
+              r.json()["outdated"] is False, r.text[:200])
+        r = requests.get(f"{API}/repos/sara/blame-demo/pulls/{od_pr}/comments", headers=auth)
+        check("عدّاد outdated صفر قبل الدفع",
+              r.json()["outdated_count"] == 0, str(r.json()))
+        # دفع التزام جديد على الفرع المصدر → التعليق يصبح قديماً ورأس PR يتحدث
+        (bsrc / "demo.txt").write_text("السطر الأول\nنسخة أحدث كلياً للسطر الثاني\nالسطر الثالث\n")
+        git("add", ".", cwd=str(bsrc))
+        git("commit", "-m", "تغيير الفرع D", cwd=str(bsrc))
+        git("push", "origin", "feature/outdated", cwd=str(bsrc))
+        r = requests.get(f"{API}/repos/sara/blame-demo/pulls/{od_pr}", headers=auth)
+        new_head = r.json()["pull_request"]["head_sha"]
+        check("رأس PR تحدث آلياً بعد الدفع على المصدر",
+              new_head != od_head_c and len(new_head) == 40,
+              f"{od_head_c[:8]} → {new_head[:8]}")
+        r = requests.get(f"{API}/repos/sara/blame-demo/pulls/{od_pr}/comments", headers=auth)
+        got = {c["id"]: c for c in r.json()["comments"]}
+        check("التعليق أصبح قديماً بعد تقدم الفرع",
+              got[od_comment]["outdated"] is True
+              and r.json()["outdated_count"] == 1, str(got[od_comment]))
+        check("شيف التعليق يحفظ التزام الكتابة",
+              got[od_comment]["commit_sha"] == od_head_c, got[od_comment]["commit_sha"])
+        # رد على التعليق القديم يرث outdated
+        r = requests.post(f"{API}/repos/sara/blame-demo/pulls/{od_pr}/comments",
+                          headers=auth,
+                          json={"in_reply_to": od_comment, "body": "سأراجع على النسخة الجديدة"})
+        check("الرد الجديد غير قديم ذاتياً", r.status_code == 201, r.text[:150])
+        reply_od = r.json()["id"]
+        r = requests.get(f"{API}/repos/sara/blame-demo/pulls/{od_pr}/comments", headers=auth)
+        got = {c["id"]: c for c in r.json()["comments"]}
+        check("الرد يرث outdated من الجذر",
+              got[reply_od]["outdated"] is True, str(got[reply_od]))
+        # إغلاق الطلب نظيفاً (لا دمج) وتنظيف الفرع
+        requests.patch(f"{API}/repos/sara/blame-demo/pulls/{od_pr}/update",
+                       headers=auth, json={"state": "closed"})
+        git("checkout", "main", cwd=str(bsrc))
+        git("push", "origin", "--delete", "feature/outdated", cwd=str(bsrc))
+        r = requests.delete(f"{API}/repos/sara/blame-demo", headers=auth)
+        check("حذف مستودع blame-demo (تنظيف)", r.status_code in (200, 204), str(r.status_code))
 
         print()
         print(f"النتيجة: {len(PASS)} نجاح، {len(FAIL)} فشل")

@@ -15,7 +15,8 @@ from rest_framework.views import APIView
 from apps.core.exceptions import StoragePoolFullError
 from apps.core.models import ActivityEvent
 from apps.core.permissions import audit
-from apps.gitengine import browse, stats
+from apps.gitengine import blame as blame_mod
+from apps.gitengine import browse, cache as gitcache, stats
 from apps.gitengine.codesearch import search_repo
 from apps.gitengine.models import BranchProtection, GitRef
 from apps.gitengine.repo import SqlRepo
@@ -280,6 +281,7 @@ def fork_repo(request, owner: str, name: str):
         Repository.objects.filter(pk=fork.pk).update(
             size_bytes=sum(GitObjectIndex.objects.filter(repo=fork)
                            .values_list("size", flat=True)))
+        gitcache.bump_repo(fork)
     except Exception as exc:
         # تراجع كامل: نظّف الكائنات المنسوخة وألغِ التفريخ
         try:
@@ -448,6 +450,7 @@ def branch_ops(request, owner: str, name: str):
             return Response({"detail": "لا يمكن إنشاء فرع محمي مسبقاً عبر API."}, status=403)
         GitRef.objects.create(repo=repo, name=ref_name, sha=from_sha)
         audit("repo.branch_create", request.user, obj=repo, branch=branch)
+        gitcache.bump_repo(repo)
         return Response({"branch": branch, "sha": from_sha}, status=201)
     # حذف
     protection = next((p for p in repo.branch_protections.all() if p.matches(ref_name)), None)
@@ -459,6 +462,7 @@ def branch_ops(request, owner: str, name: str):
     if not deleted:
         return Response({"detail": "الفرع غير موجود."}, status=404)
     audit("repo.branch_delete", request.user, obj=repo, branch=branch)
+    gitcache.bump_repo(repo)
     return Response({"deleted": True})
 
 
@@ -494,7 +498,18 @@ def create_tag(request, owner: str, name: str):
         return Response({"detail": str(exc)}, status=400)
     GitRef.objects.create(repo=repo, name=ref_name, sha=sha)
     audit("repo.tag_create", request.user, obj=repo, tag=tag_name)
+    gitcache.bump_repo(repo)
     return Response({"tag": tag_name, "sha": sha}, status=201)
+
+
+def _ck(*parts) -> str:
+    """مفتاح كاش مضغوط آمن من مدخلات المستخدم."""
+    import hashlib
+
+    joined = "|".join(str(p)[:180] for p in parts)
+    if len(joined) > 400:
+        joined += "#" + hashlib.sha1(joined.encode()).hexdigest()[:16]
+    return joined
 
 
 @api_view(["GET"])
@@ -508,8 +523,10 @@ def commits_list(request, owner: str, name: str):
         or result.default_branch
     path = request.query_params.get("path")
     try:
-        rows = browse.list_commits(_sqlrepo(result), ref, limit=limit + 1,
-                                   offset=offset, path=path)
+        rows = gitcache.cached_read(
+            result, "commits", _ck(ref, limit, offset, path),
+            lambda: browse.list_commits(_sqlrepo(result), ref, limit=limit + 1,
+                                        offset=offset, path=path))
     except KeyError as exc:
         return Response({"detail": str(exc)}, status=400)
     has_more = len(rows) > limit
@@ -527,11 +544,43 @@ def commit_detail(request, owner: str, name: str, sha: str):
     try:
         full_sha = browse.resolve_ref(sqlrepo, sha)
         commit = browse.get_commit(sqlrepo, full_sha)
+
+        def _detail() -> dict:
+            if commit.parents:
+                diff = browse.diff_between(sqlrepo, commit.parents[0].decode(), full_sha)
+            else:
+                diff = _root_diff(result, commit, full_sha)
+            return {**browse.commit_to_dict(commit), "diff": diff}
+
+        data = gitcache.cached_read(result, "commit", _ck(full_sha), _detail)
     except KeyError as exc:
         return Response({"detail": str(exc)}, status=404)
-    data = browse.commit_to_dict(commit)
-    data["diff"] = browse.diff_between(sqlrepo, commit.parents[0].decode(), full_sha)
     return Response(data)
+
+
+def _root_diff(result, commit, full_sha: str) -> dict:
+    """فرق التزام الجذر (مقارنة بالشجرة الفارغة)."""
+    from dulwich.diff_tree import tree_changes
+
+    sqlrepo = _sqlrepo(result)
+    files = []
+    for change in tree_changes(sqlrepo.object_store, None, commit.tree,
+                               want_unchanged=False):
+        if change.new is None:
+            continue
+        path_b = change.new.path or b""
+        entry = {"path": path_b.decode("utf-8", "replace"), "old_path": None,
+                 "status": "added", "old_sha": None,
+                 "new_sha": change.new.sha.decode()}
+        blob = browse._blob_text(sqlrepo, entry["new_sha"])
+        if blob is not None:
+            patch = browse._unified_patch(None, blob, "", entry["path"])
+            add, d = browse._patch_stats(patch)
+            entry.update({"patch": patch, "additions": add, "deletions": d})
+        files.append(entry)
+    return {"base": "", "head": full_sha, "files": files,
+            "total_additions": sum(f.get("additions", 0) for f in files),
+            "total_deletions": sum(f.get("deletions", 0) for f in files)}
 
 
 @api_view(["GET"])
@@ -542,7 +591,9 @@ def tree_view(request, owner: str, name: str):
     ref = request.query_params.get("ref") or result.default_branch
     path = request.query_params.get("path", "")
     try:
-        items = browse.browse_tree(_sqlrepo(result), ref, path)
+        items = gitcache.cached_read(
+            result, "tree", _ck(ref, path),
+            lambda: browse.browse_tree(_sqlrepo(result), ref, path))
     except KeyError as exc:
         return Response({"detail": str(exc)}, status=404)
     except ValueError as exc:
@@ -597,7 +648,9 @@ def compare_view(request, owner: str, name: str):
         return Response({"detail": "المعاملان base و head مطلوبان."}, status=400)
     with_patch = request.query_params.get("patch", "1") != "0"
     try:
-        data = browse.compare(_sqlrepo(result), base, head, with_patch=with_patch)
+        data = gitcache.cached_read(
+            result, "compare", _ck(base, head, with_patch),
+            lambda: browse.compare(_sqlrepo(result), base, head, with_patch=with_patch))
     except KeyError as exc:
         return Response({"detail": str(exc)}, status=400)
     return Response(data)
@@ -605,11 +658,14 @@ def compare_view(request, owner: str, name: str):
 
 @api_view(["GET"])
 def repo_contributors(request, owner: str, name: str):
-    """إحصاءات المساهمين والنشاط الأسبوعي (تحليل حقيقي لشيفات Git)."""
+    """إحصاءات المساهمين والنشاط الأسبوعي (تحليل حقيقي لشيفات Git) — مُخزّنة مؤقتاً."""
     result = _repo_or_404(owner, name, request.user)
     if isinstance(result, Response):
         return result
-    return Response(stats.contributors_stats(_sqlrepo(result)))
+    data = gitcache.cached_read(result, "stats", "all",
+                                lambda: stats.contributors_stats(_sqlrepo(result)),
+                                ttl=gitcache.HEAVY_TTL)
+    return Response(data)
 
 
 @api_view(["GET"])
@@ -623,8 +679,31 @@ def repo_code_search(request, owner: str, name: str):
         return Response({"detail": "المعامل q مطلوب."}, status=400)
     ref = request.query_params.get("ref") or result.default_branch
     try:
-        return Response(search_repo(_sqlrepo(result), ref, q))
+        return Response(gitcache.cached_read(
+            result, "codesearch", _ck(ref, q),
+            lambda: search_repo(_sqlrepo(result), ref, q),
+            ttl=gitcache.HEAVY_TTL))
     except KeyError as exc:
+        return Response({"detail": str(exc)}, status=400)
+
+
+@api_view(["GET"])
+def repo_blame(request, owner: str, name: str):
+    """إسناد أسطر الملف إلى آخر التزام غيّرها (git blame حقيقي عبر Dulwich)."""
+    result = _repo_or_404(owner, name, request.user)
+    if isinstance(result, Response):
+        return result
+    ref = request.query_params.get("ref") or result.default_branch
+    path = request.query_params.get("path", "").strip()
+    if not path:
+        return Response({"detail": "المعامل path مطلوب."}, status=400)
+    try:
+        return Response(gitcache.cached_read(
+            result, "blame", _ck(ref, path),
+            lambda: blame_mod.blame_file(_sqlrepo(result), ref, path)))
+    except KeyError as exc:
+        return Response({"detail": str(exc)}, status=404)
+    except ValueError as exc:
         return Response({"detail": str(exc)}, status=400)
 
 
@@ -653,6 +732,16 @@ def languages_stats(request, owner: str, name: str):
     if isinstance(result, Response):
         return result
     sqlrepo = _sqlrepo(result)
+    try:
+        return Response(gitcache.cached_read(
+            result, "languages", _ck(result.default_branch),
+            lambda: _languages_walk(sqlrepo, result),
+            ttl=gitcache.HEAVY_TTL))
+    except Exception:
+        return Response({"languages": {}})
+
+
+def _languages_walk(sqlrepo, result):
     ext_map = {
         ".py": "Python", ".js": "JavaScript", ".ts": "TypeScript", ".go": "Go",
         ".rs": "Rust", ".java": "Java", ".c": "C", ".cpp": "C++", ".cs": "C#",
@@ -661,23 +750,21 @@ def languages_stats(request, owner: str, name: str):
         ".yml": "YAML", ".json": "JSON", ".toml": "TOML",
     }
     sizes: dict[str, int] = {}
-    try:
-        items = browse.browse_tree(sqlrepo, result.default_branch, "")
-        def collect(entries, prefix=""):
-            for e in entries:
-                if e["type"] == "tree":
-                    collect(browse.browse_tree(sqlrepo, result.default_branch, e["path"]))
-                else:
-                    ext = ("." + e["name"].rsplit(".", 1)[-1].lower()) if "." in e["name"] else ""
-                    lang = ext_map.get(ext)
-                    if lang and e.get("size"):
-                        sizes[lang] = sizes.get(lang, 0) + e["size"]
-        collect(items)
-    except Exception:
-        pass
+    items = browse.browse_tree(sqlrepo, result.default_branch, "")
+
+    def collect(entries, prefix=""):
+        for e in entries:
+            if e["type"] == "tree":
+                collect(browse.browse_tree(sqlrepo, result.default_branch, e["path"]))
+            else:
+                ext = ("." + e["name"].rsplit(".", 1)[-1].lower()) if "." in e["name"] else ""
+                lang = ext_map.get(ext)
+                if lang and e.get("size"):
+                    sizes[lang] = sizes.get(lang, 0) + e["size"]
+    collect(items)
     total = sum(sizes.values()) or 1
-    return Response({"languages": {k: round(v / total * 100, 1) for k, v in
-                                   sorted(sizes.items(), key=lambda x: -x[1])}})
+    return {"languages": {k: round(v / total * 100, 1) for k, v in
+                          sorted(sizes.items(), key=lambda x: -x[1])}}
 
 
 # ---------------------------------------------------------------------------

@@ -343,12 +343,26 @@
     if (/^(bash|sh|shell|zsh)$/i.test(lang)) return UI._hl(esc, KW.bash);
     return esc;
   };
-  UI._hl = (esc, kw) => esc
-    .replace(/(&quot;(?:[^&]|&(?!quot;))*?&quot;|&#39;(?:[^&]|&(?!#39))*?&#39;)/g, '<span class="tok-str">$1</span>')
-    .replace(/(^|\n)(\s*)(#[^\n]*)/g, '$1$2<span class="tok-com">$3</span>')
-    .replace(/(^|\n)(\s*)(\/\/[^\n]*)/g, '$1$2<span class="tok-com">$3</span>')
-    .replace(kw, '<span class="tok-kw">$1</span>')
-    .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
+  UI._hl = (esc, kw) => {
+    /* غلاف السلاسل النصية أولاً، ثم تطبيق الكلمات/الأرقام/التعليقات على النص
+       بين الوسوم فقط — كي لا تُعاد معالجة الوسوم المدرجة (ثغرة class="tok-str") */
+    const parts = [];
+    const re = /(&quot;(?:[^&]|&(?!quot;))*?&quot;|&#39;(?:[^&]|&(?!#39))*?&#39;)/g;
+    let last = 0, m;
+    while ((m = re.exec(esc)) !== null) {
+      parts.push(["t", esc.slice(last, m.index)]);
+      parts.push(["s", m[0]]);
+      last = m.index + m[0].length;
+    }
+    parts.push(["t", esc.slice(last)]);
+    const hlText = (t) => t
+      .replace(kw, '<span class="tok-kw">$1</span>')
+      .replace(/(^|\n)(\s*)(#[^\n]*)/g, '$1$2<span class="tok-com">$3</span>')
+      .replace(/(^|\n)(\s*)(\/\/[^\n]*)/g, '$1$2<span class="tok-com">$3</span>')
+      .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
+    return parts.map(([k, t]) =>
+      k === "s" ? `<span class="tok-str">${t}</span>` : hlText(t)).join("");
+  };
 
   /* عارض كود بأسطر مرقمة */
   UI.codeView = (code, lang = "") => {
@@ -397,10 +411,12 @@
   UI.lineThread = (cmts, { canResolve = false } = {}) => {
     if (!cmts || !cmts.length) return "";
     const resolved = cmts[0].resolved;
+    const outdated = !resolved && cmts.some(c => c.outdated);
     return `
-      <div class="line-thread ${resolved ? "resolved" : ""}">
+      <div class="line-thread ${resolved ? "resolved" : ""} ${outdated ? "outdated" : ""}">
         <div class="line-thread-head">
           ${resolved ? UI.badge("ok", "محلول") : UI.badge("accent", "محادثة")}
+          ${outdated ? UI.badge("outdated", "قديمة — الفرع المصدر تقدم عن التعليق") : ""}
           <span class="muted">${UI.n(cmts.length, "تعليق واحد", "تعليقان", "تعليقات")}</span>
           ${canResolve && !resolved ? `<button class="btn xs ghost" data-resolve="${cmts[0].id}">${ICON("check-circle", 12)} حل المحادثة</button>` : ""}
         </div>

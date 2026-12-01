@@ -23,6 +23,11 @@ logger = logging.getLogger("gitforge.storage")
 # ذاكرة مؤقتة للمحركات داخل العملية الواحدة
 _engines: dict[int, object] = {}
 
+# أخطاء مستوى الاتصال التي تستوجب تجاوز القاعدة إلى المرشح التالي
+_CONNECTION_EXC = (gitstore.BackendConnectionError,
+                   __import__("sqlalchemy").exc.OperationalError,
+                   __import__("sqlalchemy").exc.InvalidatePoolError)
+
 
 def engine_for(backend: StorageBackend):
     """SQLAlchemy Engine مخبأ لكل قاعدة (pool_pre_ping للصحة)."""
@@ -39,6 +44,24 @@ def forget_engine(backend_id: int) -> None:
     _engines.pop(backend_id, None)
 
 
+def _drop_engine(backend: StorageBackend, exc: Exception) -> None:
+    """إسقاط المحرك المخبأ وتعليم القاعدة معطلة — لم لا يعاد الاتصال لاحقاً."""
+    engine = _engines.pop(backend.pk, None)
+    if engine is not None:
+        try:
+            engine.dispose()
+        except Exception:  # pragma: no cover
+            pass
+    backend.health = "down"
+    backend.last_error = str(exc)[:2000]
+    try:
+        backend.save(update_fields=["health", "last_error"])
+    except Exception:  # pragma: no cover
+        pass
+    logger.warning("القاعدة '%s' غير متاحة — سقط محركها من الكاش: %s",
+                   backend.name, exc)
+
+
 def active_backends():
     return list(StorageBackend.objects.filter(is_active=True).order_by("priority", "id"))
 
@@ -50,20 +73,28 @@ def has_room(backend: StorageBackend, needed: int = 0) -> bool:
 
 def pick_backend(repo, needed: int = 0) -> StorageBackend:
     """اختيار قاعدة لكتابة كائنات جديدة: الرئيسية أولاً ثم التوزيع."""
+    return ordered_candidates(repo, needed)[0]
+
+
+def ordered_candidates(repo, needed: int = 0) -> list[StorageBackend]:
+    """مرشحو الكتابة مرتّبين: الصحيحة أولاً ثم الرئيسية ثم الأكبر متسعاً."""
     candidates = [b for b in active_backends() if has_room(b, needed)]
     if not candidates:
         raise StoragePoolFullError(
             "امتلأ تجمع التخزين بالكامل ولم تبقَ مساحة في أي قاعدة موصولة."
         )
-    # القاعدة الرئيسية للمستودع إن كانت متاحة ولديها متسع
-    if repo.storage_backend_id and repo.storage_backend_id in {c.pk for c in candidates}:
-        return next(c for c in candidates if c.pk == repo.storage_backend_id)
-    # الأفضل: الأكبر مساحة حرة (غير المحدود أولاً)، ثم الأولوية
-    def sort_key(b):
-        free = b.free_bytes
-        return (0 if free is None else 1, -free if free is not None else 0, b.priority, b.pk)
+    # تفضيل القواعد الصحيحة — القاعدة المعطلة آخر من يُجرب
+    healthy = [b for b in candidates if b.health != "down"]
+    if healthy:
+        candidates = healthy
 
-    return sorted(candidates, key=sort_key)[0]
+    def sort_key(b):
+        main = 0 if (repo.storage_backend_id and b.pk == repo.storage_backend_id) else 1
+        free = b.free_bytes
+        return (main, 0 if free is None else 1, -free if free is not None else 0,
+                b.priority, b.pk)
+
+    return sorted(candidates, key=sort_key)
 
 
 def allocate(repo, size: int) -> StorageBackend:
@@ -103,9 +134,21 @@ def write_objects(repo, rows: list[tuple[str, int, bytes]]) -> dict:
     if not rows:
         return {"backend": None, "bytes": 0, "count": 0}
     total = sum(len(r[2]) for r in rows)
-    backend = pick_backend(repo, total)
-    engine = engine_for(backend)
-    written = gitstore.insert_objects(engine, repo.id, rows)
+    last_exc: Exception | None = None
+    for backend in ordered_candidates(repo, total):
+        try:
+            engine = engine_for(backend)
+            written = gitstore.insert_objects(engine, repo.id, rows)
+        except _CONNECTION_EXC as exc:
+            # قاعدة معطلة (خادم سقط/اتصال ميت) — أِسقِط محركها وجرّب التالية
+            _drop_engine(backend, exc)
+            last_exc = exc
+            continue
+        break
+    else:
+        raise StoragePoolFullError(
+            "تعذر الكتابة: لا توجد قاعدة تخزين متاحة حالياً (كل القواعد المطلوبة معطلة "
+            f"أو ممتلئة). آخر خطأ: {last_exc}") from last_exc
     if written != total:  # ضغط يفوق التقدير — صحّح الفرق (لا يحدث عملياً)
         written = total
     try:
@@ -155,7 +198,11 @@ def read_object(repo, sha: str) -> tuple[int, bytes] | None:
         entry.backend.last_error = str(exc)[:2000]
         entry.backend.save(update_fields=["health", "last_error"])
         raise
-    return gitstore.select_object(engine, repo.id, sha)
+    try:
+        return gitstore.select_object(engine, repo.id, sha)
+    except _CONNECTION_EXC as exc:
+        _drop_engine(entry.backend, exc)
+        raise gitstore.BackendConnectionError(str(exc)) from exc
 
 
 def read_objects_bulk(repo, shas: list[str]) -> dict[str, tuple[int, bytes]]:
@@ -172,7 +219,11 @@ def read_objects_bulk(repo, shas: list[str]) -> dict[str, tuple[int, bytes]]:
     for backend_id, shas_group in by_backend.items():
         backend = StorageBackend.objects.get(pk=backend_id)
         engine = engine_for(backend)
-        out.update(gitstore.select_objects_bulk(engine, repo.id, shas_group))
+        try:
+            out.update(gitstore.select_objects_bulk(engine, repo.id, shas_group))
+        except _CONNECTION_EXC as exc:
+            _drop_engine(backend, exc)
+            raise gitstore.BackendConnectionError(str(exc)) from exc
     return out
 
 
