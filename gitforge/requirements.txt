@@ -10,6 +10,6 @@ pyotp>=2.9
 requests>=2.31
 PyYAML>=6.0
 # تعريفات محركات قواعد البيانات (اختيارية حسب ما تستخدمه)
-psycopg2-binary>=2.9        # PostgreSQL
+psycopg2-binary>=2.9.13        # PostgreSQL
 PyMySQL>=1.1                # MySQL / MariaDB
 pymssql>=2.2                # SQL Server (أو pyodbc حسب بيئتك)
