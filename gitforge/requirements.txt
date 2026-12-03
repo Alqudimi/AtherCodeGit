@@ -12,4 +12,4 @@ PyYAML>=6.0
 # تعريفات محركات قواعد البيانات (اختيارية حسب ما تستخدمه)
 psycopg2-binary>=2.9        # PostgreSQL
 PyMySQL>=1.1                # MySQL / MariaDB
-pymssql>=2.2                # SQL Server (أو pyodbc حسب بيئتك)
+pymssql>=2.4.6                # SQL Server (أو pyodbc حسب بيئتك)
